@@ -1,6 +1,116 @@
-[tool.black]
-line-length = 100
-target_version = ['py35', 'py36', 'py37', 'py38', 'py39', 'py310']
+[project]
+name = "resordan"
+version = "0.0.1"
+description = "REsident Space Object RAdar Data ANalysis"
+readme = { file = "README.md", content-type = "text/markdown" }
+authors = [
+  { name = "Daniel Kastinen", email = "daniel.kastinen@irf.se" },
+  { name = "Hampus Andersson", email = "hampus.andersson@irf.se" },
+]
+maintainers = [
+  { name = "Daniel Kastinen", email = "daniel.kastinen@irf.se" },
+  { name = "Hampus Andersson", email = "hampus.andersson@irf.se" },
+]
+license = { file = "LICENSE" }
+classifiers = [
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Physics",
+]
+requires-python = ">=3.10"
+dependencies = [
+  "astropy >= 6",
+  "h5py >= 3.4.0",
+  "hardtarget >= 0.6.0",
+  "matplotlib >= 2.2.2",
+  "mpmath",
+  "numpy >= 1.19.5",
+  "pyant >= 1.1.0",
+  "pyorb",
+  "radardef >= 0.5.0",
+  "scikit-learn",
+  "similaritymeasures",
+  "spacetrack",
+  "strenum ; python_version<'3.11'"
+]
+
+[project.urls]
+Documentation = "https://danielk.developer.irf.se/resordan/"
+Repository = "https://github.com/danielk333/resordan"
+
+[project.scripts]
+resordan = "resordan.cli:main"
+
+[project.optional-dependencies]
+develop = [
+  "pytest",
+  "wheel",
+  "build",
+  "twine",
+  "auditwheel",
+  "pytest-cov",
+  "ruff"
+]
+documentation = [
+  "docstr-coverage",
+  "mkdocs-material",
+  "mkdocstrings[python]",
+  "mkdocs-jupyter",
+  "mkdocs-gen-files",
+  "mkdocs-literate-nav",
+  "mkdocs-section-index",
+  "matplotlib",
+]
+mpi = ["mpi4py"]
+tests = ["pytest", "pytest-cov"]
+type_checker = ["mypy >= 1.18.2", "xenon"]
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[tool.coverage.run]
+include = ["resordan"]
+source = ["./src/"]
+
+[tool.coverage.report]
+exclude_also = [
+  # Don't complain if tests don't hit defensive assertion code:
+  "raise AssertionError",
+  "raise NotImplementedError",
+
+  # Don't complain if non-runnable code isn't run:
+  "if 0:",
+  "if __name__ == .__main__.:",
+
+  # Don't complain about abstract methods, they aren't run:
+  "@(abc\\.)?abstractmethod",
+]
+
+[tool.mypy]
+disallow_untyped_defs = true
+follow_untyped_imports = true
+warn_unused_ignores = true
+packages = ["resordan"]
+
+[tool.pytest]
+addopts = ["--cov", "-v"]
+testpaths = ["tests"]
 
 [tool.ruff]
-line-length = 100
+line-length = 110
+
+[tool.ruff.lint]
+ignore = ["E203", "D203", "E251", "E501", "E226"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+
+[tool.setuptools]
+include-package-data = true
+license-files = ["LICENSE"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
