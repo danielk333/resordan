@@ -1,6 +1,7 @@
 import datetime as dt
 import itertools
 import logging
+import warnings
 from pathlib import Path
 from typing import Optional
 
@@ -14,6 +15,7 @@ from hardtarget.types import AnalysedResult
 from radardef.components import DataLoader
 from radardef.tools.mpi_tools import CommBar, CommMock, CommObject
 from radardef.types import ExpDef
+from scipy.signal import medfilt
 
 from resordan.clustering.types import Cluster, DetectorConfig, Event
 from resordan.data_handling.store_data import store_cluster
@@ -34,9 +36,11 @@ def is_event_detected(gmf_data: MFOutArgs, inds: npt.NDArray, cfg: DetectorConfi
     # a_poly, a_stats = np.polynomial.Polynomial.fit(t, a, 0, full=True)
 
     # Fit polynomials: assuming the object has constant acceleration
-    r_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.r_vec[inds], 2)
-    v_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.v_vec[inds], 1)
-    a_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.a_vec[inds], 0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", np.exceptions.RankWarning)
+        r_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.r_vec[inds], 2)
+        v_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.v_vec[inds], 1)
+        a_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.a_vec[inds], 0)
     cr0, cr1, cr2 = r_poly.coef
     cv0, cv1 = v_poly.coef
     ca0 = a_poly.coef[0]
@@ -57,106 +61,53 @@ def is_event_detected(gmf_data: MFOutArgs, inds: npt.NDArray, cfg: DetectorConfi
     return detected
 
 
-def analyse_for_range_fragments(
-    gmf_data: MFOutArgs, inds: npt.NDArray, split_time: float, cfg: DetectorConfig, exp_def: ExpDef
-) -> list[Event]:
-
-    events = []
-
-    # Check for different ranges in one event
-    r_round = np.round(gmf_data.r_vec[inds] / 1e3)
-    bin_range = np.arange(np.nanmin(r_round), np.nanmax(r_round) + 2)
-    hist, r_edge = np.histogram(r_round, bins=bin_range)
-    idxh = np.where(hist > 0)[0]
-
-    idx_delta = idxh[1:] - idxh[:-1]
-    idx_win = np.where(np.abs(idx_delta) > 3)[0] + 1  # change
-    idx_win = np.split(idxh, idx_win)
-
-    to_sortime = []
-    to_idx = []
-    for idxw in idx_win:
-        if r_edge[idxw[0]] < 350 or np.sum(hist[idxw]) < cfg.min_n_samples:
-            continue
-
-        # taking each group at a time
-        new_r_win = gmf_data.r_vec[inds]
-        min_range = (np.nanmin(r_edge[idxw]) - 2) * 1e3
-        max_range = (np.nanmax(r_edge[idxw]) + 2) * 1e3
-        select_r = np.where((new_r_win >= min_range) & (new_r_win <= max_range))[0]
-        select_r_dif = select_r[1:] - select_r[:-1]
-        select_win = np.where(np.abs(select_r_dif) > split_time)[0] + 1
-        select_win = np.split(select_r, select_win)
-
-        for select_windown in select_win:
-            if len(select_windown) < cfg.min_n_samples:
-                continue
-
-            ridx = np.argmax(gmf_data.snr_vec[select_windown])
-            to_sortime.append(gmf_data.t[select_windown[ridx]])
-            to_idx.append(inds[select_windown])
-
-    for idxs in np.argsort(to_sortime):
-        if is_event_detected(gmf_data, to_idx[idxs], cfg):
-            sub_win_start = gmf_data.t[to_idx[idxs][0]] + gmf_data.epoch_us
-            sub_win_end = gmf_data.t[to_idx[idxs][-1]]
-            events.append(
-                Event(
-                    start_ipp=gmf_data.t[to_idx[idxs][0]] * 1e6 // data.exp_def.t_ipp_usec,
-                    end_ipp=gmf_data.t[to_idx[idxs][-1]] * 1e6 // data.exp_def.t_ipp_usec,
-                    event_indices=to_idx[idxs],
-                    event_date=np.datetime64(sub_win_start * 1e6, "us"),
-                    event_search_executed=np.datetime64(dt.datetime.now()),
-                    type="resident_space_object",
-                )
-            )
-
-    return events
-
-
-def event_windows(gmf_data: MFOutArgs, cfg: DetectorConfig):
+def event_windows(r_vec: npt.NDArray, snr: npt.NDArray, cfg: DetectorConfig):
     """
     windows, indicies split into windows, inds is full indicies array, t timepoint for each indicies
 
+    Splits the data based on detected objects and range differences.
+
+    Args:
+        r_vec: Range vector
+        snr: Signal to noise ratio per range
+        cfg: configuration parameters
+
+
     """
     # Threshold SNR to get detection candidates
-    snrdb = 10 * np.log10(gmf_data.snr_vec)
+    snrdb = 10 * np.log10(snr)
     detected_inds = np.where(snrdb > cfg.snr_db_threshold)[0]
 
-    if detected_inds.size < 4:
+    if detected_inds.size < cfg.min_n_samples:
         logger.warning("No detections found.")
         return [], np.empty((0,))
     else:
         logger.info(f"Found {detected_inds.size} timesteps with SNR > {cfg.snr_db_threshold} dB.")
 
-    # Split detection candidates into windows
-    # times = gmf_data.t[inds]
-    # time_delta = times[1:] - times[:-1]
-    # window_start = np.where(time_delta > cfg.segment_split_time)[0] + 1
-    # windows = np.split(inds, window_start)
-
-    # set the segment_split_time to half its value
-    # split_time = cfg.segment_split_time / (stats.mode(time_delta))[0]
+    # Split windows based on if there is a to large gap between detections
 
     indicies_diff = np.diff(detected_inds)
-    r_diff = np.diff(gmf_data.r_vec[detected_inds])
-    split_metric = [
-        indicies_diff >= 4,
-        np.abs(r_diff) >= 200,
-    ]
+    ipp_split = indicies_diff >= cfg.split_ipp_diff
 
-    split_metric = np.sum(split_metric, 0)
-
-    split_indicies = np.argwhere(split_metric >= 1).flatten()
+    split_indicies = np.argwhere(ipp_split >= 1).flatten()
     ipp_windows = np.split(detected_inds, split_indicies)
 
     windows = []
 
     for window in ipp_windows:
-        if len(window) > 4:  # min_window_size
-            windows.append(
-                window
-            )  # (np.amin(window), np.amax(window)))  # COuld add a ipp extend parameter here
+        if len(window) >= cfg.min_n_samples:
+            # Split windows if there is a range gap within the window
+            r_meters = medfilt(r_vec[window].astype(int))  # Filter out temporary spikes
+            r_diff = np.diff(r_meters)
+            idx_splits = np.where(np.abs(r_diff) > cfg.split_range_diff)[0] + 1
+
+            if idx_splits.size:
+                sub_windows = np.split(window, idx_splits)
+                for sub_window in sub_windows:
+                    if len(sub_window) >= cfg.min_n_samples:
+                        windows.append(sub_window)
+            else:
+                windows.append(window)
 
     return windows, detected_inds
 
@@ -223,7 +174,7 @@ def clustering(
     )
 
     gmf_out = load_data(res, output)
-    windows, inds = event_windows(gmf_out, detector_cfg)
+    windows, inds = event_windows(gmf_out.r_vec, gmf_out.snr, detector_cfg)
     tot_windows = len(windows)
     windows = windows[comm.rank : tot_windows : comm.size]
 
@@ -249,10 +200,6 @@ def clustering(
                     type="resident_space_object",
                 )
             )
-            # else:
-            # events.extend(
-            #    analyse_for_range_fragments(gmf_out, window, 1, detector_cfg, data.exp_def)
-            # )  # TODO: How to handle split time
 
         if prog:
             prog.update(1)
