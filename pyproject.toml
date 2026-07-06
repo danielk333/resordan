@@ -67,6 +67,14 @@ mpi = ["mpi4py"]
 tests = ["pytest", "pytest-cov"]
 type_checker = ["mypy >= 1.18.2", "xenon"]
 
+all = [
+  "resordan[develop]",
+  "resordan[documentation]",
+  "resordan[mpi]",
+  "resordan[tests]",
+  "resordan[type_checker]"
+]
+
 [build-system]
 requires = ["setuptools"]
 build-backend = "setuptools.build_meta"

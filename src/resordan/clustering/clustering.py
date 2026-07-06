@@ -15,7 +15,7 @@ from hardtarget.types import AnalysedResult
 from radardef.components import DataLoader
 from radardef.tools.mpi_tools import CommBar, CommMock, CommObject
 from radardef.types import ExpDef
-from scipy.signal import medfilt
+from scipy.signal import medfilt  # type: ignore[attr-defined]
 
 from resordan.clustering.types import Cluster, DetectorConfig, Event
 from resordan.data_handling.store_data import store_cluster
@@ -23,10 +23,25 @@ from resordan.data_handling.store_data import store_cluster
 logger = logging.getLogger(__name__)
 
 
-def is_event_detected(gmf_data: MFOutArgs, inds: npt.NDArray, cfg: DetectorConfig) -> bool:
-    """Run detection for a window of data."""
-    if gmf_data.t.size < cfg.min_n_samples:
-        logger.warning(f"Not enough samples for polynomial fit ({gmf_data.t.size}).")
+def is_event_detected(
+    r: npt.NDArray, v: npt.NDArray, a: npt.NDArray, t: npt.NDArray, cfg: DetectorConfig
+) -> bool:
+    """
+    Run a polynomial fit on the range, velocity and acceleration to determine if it is valid event or not.
+
+    Args:
+        r: range samples
+        v: velocity samples
+        a: acceleration samples
+        t: timepoint of each samples
+        cfg: detector configurations
+
+    Returns
+        If an event is detected based on the output from the polynomial loss.
+
+    """
+    if t.size < cfg.min_n_samples:
+        logger.warning(f"Not enough samples for polynomial fit ({t.size}).")
         return False
 
     # TODO: Check shapes
@@ -38,11 +53,17 @@ def is_event_detected(gmf_data: MFOutArgs, inds: npt.NDArray, cfg: DetectorConfi
     # Fit polynomials: assuming the object has constant acceleration
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", np.exceptions.RankWarning)
-        r_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.r_vec[inds], 2)
-        v_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.v_vec[inds], 1)
-        a_poly = np.polynomial.Polynomial.fit(gmf_data.t[inds], gmf_data.a_vec[inds], 0)
-    cr0, cr1, cr2 = r_poly.coef
-    cv0, cv1 = v_poly.coef
+        r_poly = np.polynomial.Polynomial.fit(t, r, 2)
+        v_poly = np.polynomial.Polynomial.fit(t, v, 1)
+        a_poly = np.polynomial.Polynomial.fit(t, a, 0)
+
+    cr1: np.float64
+    cr2: np.float64
+    cr0, cr1, cr2 = r_poly.coef  # type: ignore[assignment]
+
+    cv0: np.float64
+    cv1: np.float64
+    cv0, cv1 = v_poly.coef  # type: ignore[assignment]
     ca0 = a_poly.coef[0]
 
     # Compute loss from polynomial coefficients
@@ -61,16 +82,19 @@ def is_event_detected(gmf_data: MFOutArgs, inds: npt.NDArray, cfg: DetectorConfi
     return detected
 
 
-def event_windows(r_vec: npt.NDArray, snr: npt.NDArray, cfg: DetectorConfig):
+def event_windows(
+    r_vec: npt.NDArray, snr: npt.NDArray, cfg: DetectorConfig
+) -> tuple[list[npt.NDArray], npt.NDArray]:
     """
-    windows, indicies split into windows, inds is full indicies array, t timepoint for each indicies
-
-    Splits the data based on detected objects and range differences.
+    Splits the data into windows of possible detected objects and range differences.
 
     Args:
         r_vec: Range vector
         snr: Signal to noise ratio per range
         cfg: configuration parameters
+
+    Returns
+        List of windows, where each windows is a numpy array of the grouped samples. A complete indicies list aswell.
 
 
     """
@@ -113,6 +137,9 @@ def event_windows(r_vec: npt.NDArray, snr: npt.NDArray, cfg: DetectorConfig):
 
 
 def load_data(result: AnalysedResult, output: Optional[str | Path] = None) -> MFOutArgs:
+    """
+    Load data from a general matched filter analysis based on if the data stored in ram or on disk.
+    """
 
     if output:
         # No chunksize so will ju be one object
@@ -122,39 +149,58 @@ def load_data(result: AnalysedResult, output: Optional[str | Path] = None) -> MF
         gmf_out, exp, _, _ = echo_result
     else:
         # Gather data from echo search
-        echo_result: tuple[MFOutArgs, ExpDef, GMFCfgParams, GMFProParams] = hardtarget.stack_analysed_data(
-            result["data"]
-        )
+        echo_result = hardtarget.stack_analysed_data(result["data"])
         gmf_out, exp, _, _ = echo_result
 
     return gmf_out
 
 
-def extract_clustering_configurations(config: dict | Path) -> tuple[DetectorConfig, GMFCfgParams]:
+def extract_clustering_configurations(config: dict | Path | str) -> tuple[DetectorConfig, GMFCfgParams]:
+    """
+    From a path or dictionary extract the detection configuration and the general matched filter configuration.
+    """
 
-    if isinstance(config, Path):
+    if isinstance(config, Path) or isinstance(config, str):
+        config = Path(config)
         detector_cfg = DetectorConfig(
             **extract_config_section(config, section="clustering", cfg_type=DetectorConfig)
         )
         gmf_cfg = GMFCfgParams(**extract_config_section(config, cfg_type=GMFCfgParams))
-
     else:
-        detector_cfg = extract_config_from_dict(config, DetectorConfig)
+        detector_cfg = extract_config_from_dict(config, DetectorConfig)  # type: ignore[type-var]
         gmf_cfg = extract_config_from_dict(config, GMFCfgParams)
 
     return detector_cfg, gmf_cfg
 
 
-def clustering(
+def cluster_search(
     data: DataLoader,
     config: Path | dict | tuple[DetectorConfig, GMFCfgParams],
-    start_time: Optional[np.datetime64 | int | str | dt.datetime] = None,
-    end_time: Optional[np.datetime64 | int | str | dt.datetime] = None,
+    start_time: Optional[np.datetime64 | int | float | str | dt.datetime] = None,
+    end_time: Optional[np.datetime64 | int | float | str | dt.datetime] = None,
     relative_time: bool = False,
     progress: bool | CommBar = False,
     output: Optional[str | Path] = None,
     comm: CommObject = CommMock(),
-):
+) -> Cluster:
+    """
+    Gather cluster of resident space object events.
+
+    Args:
+        data: Data loader to raw data
+        config: Path to configuration, dictionary of configuration paramters or a tuple of the configuration objects
+        start_time (optional): Start time of analysis, datetime object, date string or seconds since epoch.
+        end_time (optional): End time of analysis,datetime object, date string or seconds since epoch.
+        relative_time (optional): If to use relative time, start and end time must be specified in ints or floats.
+        progress (optional): If a progress bar should be visualized, if a comm object is used a sub bar will be created.
+        output (optional): Output directory for the cluster, if None no files will be saved.
+                           Path will be output/YYYY-MM-DD/HH-00-00/cluster
+        comm (optional): Mpi communication object if analysis is expected to run on MPI or a specific Comm object.
+
+    Returns:
+        Cluster object, detailing each event and what time the cluster gathering spans over.
+
+    """
 
     if isinstance(config, tuple):
         detector_cfg, gmf_cfg = config
@@ -189,7 +235,13 @@ def clustering(
 
     events = []
     for window in windows:
-        if is_event_detected(gmf_out, window, detector_cfg):
+        if is_event_detected(
+            gmf_out.r_vec[window],
+            gmf_out.v_vec[window],
+            gmf_out.a_vec[window],
+            gmf_out.t[window],
+            detector_cfg,
+        ):
             events.append(
                 Event(
                     start_ipp=gmf_out.t[window[0]] * 1e6 // data.exp_def.t_ipp_usec,
@@ -212,9 +264,9 @@ def clustering(
         all_events = comm.gather(events, root=0)
 
         if comm.rank == 0:
-            events = list(itertools.chain.from_iterable(all_events))
+            events = list(itertools.chain.from_iterable(all_events))  # type: ignore[arg-type]
         else:
-            events = None
+            events = []
 
         events = comm.bcast(events, root=0)
 

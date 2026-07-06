@@ -1,62 +1,51 @@
 import argparse
-from pathlib import Path
-import numpy as np
-import matplotlib.pyplot as plt
-from resordan.clustering import algorithm
-from resordan.clustering import plotting
-from resordan.data.events import EventsDataset
+
+from radardef import RadarDef
+from radardef.tools.mpi_tools import get_mpi
+
+from resordan.cli.commands import add_command
+from resordan.clustering.clustering import cluster_search
 
 
-def main(input_args=None):
-    parser = argparse.ArgumentParser(description='Cluster GMF Data')
-    parser.add_argument('src', type=str, help='Path to GMF directory')
-    parser.add_argument('-o', '--output', type=str, help='Path to output file')
-    parser.add_argument('-v', "--verbose", action='store_true', help='Print results to screen')
-    parser.add_argument('-p', '--plot', action='store_true', help='To display plots')
-    parser.add_argument('-spt', '--segment_split_time', type=float,
-                        help = 'Min time (in s) to discern SNR peaks distiinct detections. Default = 5')
-    parser.add_argument('-sdt', '--snr_db_threshold', type=float,
-                        help = 'Threshold (in dB) for detecting peaks in SNR. Default = 15')
-    parser.add_argument('-lw', '--loss_weights', type=float,
-                        help = 'Loss function weights. Default = (1e-3, 1e-3)')
-    parser.add_argument('-lt', '--loss_threshold', type=float,
-                        help = 'Loss function threshold. Default = 10')
-    parser.add_argument('-mns', '--min_n_samples', type=float,
-                        help = 'Minimum number of samples in an event. Default = 5')
+def parser_build(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """Adds mandatory and optional positional arguments to the parser."""
 
-    args = parser.parse_args()
-    # Updated parameters for detection
-    detector_params = {}
-    if args.loss_weights is not None: detector_params['loss_weights'] = args.loss_weights
-    if args.segment_split_time is not None: detector_params['segment_split_time'] = args.segment_split_time
-    if args.snr_db_threshold is not None: detector_params['snr_db_threshold'] = args.snr_db_threshold
-    if args.loss_threshold is not None: detector_params['loss_threshold'] = args.loss_threshold
-    if args.min_n_samples is not None: detector_params['min_n_samples'] = args.min_n_samples
+    parser.add_argument("data", help="path to source directory with rx data")
+    parser.add_argument("config", help="path to config file")
+    parser.add_argument("-o", "--output", default=".", help="path to output directory")
+    parser.add_argument("-p", "--progress", action="store_true", help="enable progress bar")
+    parser.add_argument("-s", "--start_time", default=None, type=str)
+    parser.add_argument("-e", "--end_time", default=None, type=str)
+    parser.add_argument("--relative_time", action="store_true")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Print results to screen")
 
-    if Path(args.output).exists():
-        print (f"File {args.output} already exists")
-    else:
-        # Perform cluster detection. The selection parameters can be modified
-        if not detector_params:
-            events_dataset, gmf_dataset = algorithm.event_detection(Path(args.src))
-        else:
-            print(detector_params)
-            events_dataset, gmf_dataset = algorithm.event_detection(Path(args.src),**detector_params)
-
-        if args.verbose:
-            print(events_dataset)
-
-        # write detections
-        EventsDataset.to_pickle(events_dataset, args.output)
-
-        if events_dataset.events:
-            if args.plot:
-                # The plot is intended to be use for 1hr files
-                detected_inds = np.concatenate([e.idx for e in events_dataset.events])
-                fig, ax = plt.subplots(2, 2, figsize=(10, 10), sharex="all")
-                plotting.plot_peaks(axes=ax, data=gmf_dataset, detected_inds=detected_inds)
-                plt.show()
+    return parser
 
 
-if __name__ == '__main__':
-    main()
+def main(args: argparse.Namespace) -> None:
+
+    data = RadarDef().load_data(args.data)
+
+    if not data:
+        raise ValueError(f"Not possible to load data at {args.data}")
+
+    cluster_search(
+        data=data,
+        config=args.config,
+        start_time=float(args.start_time) if args.relative_time else args.start_time,
+        end_time=float(args.end_time) if args.relative_time else args.end_time,
+        relative_time=args.relative_time,
+        progress=args.progress,
+        output=args.output,
+        comm=get_mpi(),
+    )
+
+
+add_command(
+    name="clustering",
+    function=main,
+    parser_build=parser_build,
+    add_parser_args=dict(
+        description="Script for running cluster search",
+    ),
+)

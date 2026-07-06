@@ -10,24 +10,8 @@ from radardef.types import ExpDef
 
 @dataclass
 class DetectorConfig:
-    """Config for clustering algorithm
+    """Config for clustering algorithm"""
 
-    Parameters
-    ----------
-    segment_split_time, optional
-        Minimum time (in seconds) to consider SNR peaks as belonging to different objects.
-        Default = 5
-    snr_db_threshold, optional
-        Threshold (in dB) for detecting peaks in SNR. Default = 15
-    loss_weights, optional
-        Loss function weights. Default = (1e-3, 1e-3)
-    loss_threshold, optional
-        Loss function threshold. Default = 10
-    min_n_samples, optional
-        Minimum number of samples in an event. Default = 5
-    """
-
-    # segment_split_time: float = 5
     snr_db_threshold: float = 15
     loss_weights: tuple[float, float] = (1e-3, 1e-3)
     loss_threshold: float = 10
@@ -37,6 +21,8 @@ class DetectorConfig:
 
 
 class Event(NamedTuple):
+    """Event specifications"""
+
     start_ipp: int
     end_ipp: int
     event_indices: npt.NDArray[np.int64]
@@ -46,6 +32,8 @@ class Event(NamedTuple):
 
 
 class Cluster(NamedTuple):
+    """Cluster specifications"""
+
     events: list[Event]
     event_indicies: npt.NDArray[np.int64]
     config: tuple[DetectorConfig, GMFCfgParams]

@@ -89,3 +89,8 @@ venv.bak/
 logfile
 cache_error*
 *.log
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
