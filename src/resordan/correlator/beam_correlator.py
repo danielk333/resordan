@@ -1,14 +1,20 @@
 #!/usr/bin/env python
 
-import pathlib
-import pickle
+import datetime as dt
+from pathlib import Path
+from typing import Optional
 
 import h5py
-import matplotlib.pyplot as plt
+import hardtarget
 import numpy as np
+import numpy.typing as npt
 import scipy.stats as st
 import sorts
 from astropy.time import Time
+from hardtarget.target_estimation.gmf.types import GMFCfgParams, GMFProParams
+from hardtarget.target_estimation.types import MFOutArgs
+from radardef.tools.mpi_tools import CommMock, CommObject
+from radardef.types import ExpDef
 from scipy.optimize import curve_fit
 
 """
@@ -244,127 +250,6 @@ def bimodal(x, mu1, sigma1, A1, mu2, sigma2, A2):
     return st.norm.pdf(x, mu1, sigma1) * np.abs(A1) + st.norm.pdf(x, mu2, sigma2) * np.abs(A2)
 
 
-def draw_ellipse(x_size, y_size, ax, res=100, style="-r", log=False):
-
-    th = np.linspace(0, np.pi * 2, res)
-    ex = np.cos(th) * x_size
-    ey = np.sin(th) * y_size
-
-    if log:
-        ex = np.log10(np.abs(ex))
-        ey = np.log10(np.abs(ey))
-
-    ax.plot(ex, ey, style)
-    return ax
-
-
-def plot_analysis(
-    name,
-    metric,
-    epoch,
-    xp,
-    yp,
-    scale_x,
-    scale_y,
-    threshold,
-    threshold_,
-    threshold_est,
-    log10_elip_dst,
-    r,
-    t,
-    v,
-    select,
-    not_select,
-    out_path,
-    iformat,
-    num,
-    bins,
-    params,
-):
-
-    out_path.mkdir(exist_ok=True, parents=True)
-    # Plotting 1
-    fig, axes = plt.subplots(1, 2, figsize=(15, 15))
-    title_str = f"{name.upper().replace('_', ' ')} - {epoch.datetime.date()}"
-    for ax in axes:
-        ax.plot(xp, yp, ".b")
-        ax.plot([0, 0], [yp.min(), yp.max()], "-r")
-        ax.plot([xp.min(), xp.max()], [0, 0], "-r")
-        draw_ellipse(scale_x * threshold_, scale_y * threshold_, ax)
-        ax.set_xlabel("Range residuals [km]")
-        ax.set_ylabel("Range-rate residuals [km/s]")
-        ax.set_title(title_str)
-    axes[1].set_xlim([-scale_x * threshold_, scale_x * threshold_])
-    axes[1].set_ylim([-scale_y * threshold_, scale_y * threshold_])
-    fig.savefig(out_path / f"{name}_residuals.{iformat}")
-    plt.close(fig)
-
-    # Plotting 2
-    fig, ax = plt.subplots(1, 1, figsize=(8, 8))
-    ax.hist(log10_elip_dst, num)
-    if threshold is not None:
-        ax.plot([np.log10(threshold), np.log10(threshold)], ax.get_ylim(), "-g", label="Input threshold")
-    if threshold_est is not None:
-        ax.plot(
-            [np.log10(threshold_est), np.log10(threshold_est)],
-            ax.get_ylim(),
-            "--g",
-            label="Estimated threshold",
-        )
-        ax.plot(
-            np.linspace(bins[0], bins[-1], 1000),
-            bimodal(np.linspace(bins[0], bins[-1], 1000), *params),
-            "-r",
-            label="Fit",
-        )
-    ax.set_xlabel("Distance function [log10(1)]")
-    ax.set_ylabel("Frequency [1]")
-    ax.set_title(title_str)
-    ax.legend()
-    fig.savefig(out_path / f"{name}_ellipse_distance.{iformat}")
-    plt.close(fig)
-
-    # Plotting 3
-    fig, axes = plt.subplots(2, 1, figsize=(15, 15))  # r starts here
-    ax = axes[0]
-    ax.plot(t[select] / 3600.0, r[select], ".r", label="Correlated")
-    ax.plot(t[not_select] / 3600.0, r[not_select], ".b", label="Uncorrelated")
-    ax.legend()
-    ax.set_ylabel("Range [km]")
-    ax.set_xlabel("Time [h]")
-    ax.set_title(title_str)
-    ax = axes[1]
-    ax.plot(t[select] / 3600.0, v[select], ".r")  # v starts here
-    ax.plot(t[not_select] / 3600.0, v[not_select], ".b")
-    ax.set_ylabel("Range-rate [km/s]")
-    ax.set_xlabel("Time [h]")
-    fig.savefig(out_path / f"{name}_rv_t_correlations.{iformat}")
-    plt.close(fig)
-
-    # Plotting 4
-    fig, ax = plt.subplots(1, 1, figsize=(15, 15))
-    ax.plot(r[select], v[select], ".r", label="Correlated")
-    ax.plot(r[not_select], v[not_select], ".b", label="Uncorrelated")
-    ax.legend()
-    ax.set_xlabel("Range [km]")
-    ax.set_ylabel("Range-rate [km/s]")
-    ax.set_title(title_str)
-    fig.savefig(out_path / f"{name}_rv_correlations.{iformat}")
-    plt.close(fig)
-
-    # Plotting 5
-    if "jitter_index" in metric.dtype.names:
-        ji = metric["jitter_index"]
-        if not np.all(np.isnan(ji)):
-            fig, ax = plt.subplots(1, 1, figsize=(15, 15))
-            ax.hist([ji.flatten()[select], ji.flatten()[not_select]], stacked=True)
-            ax.set_xlabel("Jitter index [1]")
-            ax.set_ylabel("Frequency [1]")
-            ax.set_title(title_str)
-            fig.savefig(out_path / f"{name}_jitter.{iformat}")
-            plt.close(fig)
-
-
 def population_analysis(
     name,
     metric,
@@ -508,18 +393,18 @@ def population_analysis(
 def radar_sd_correlator(
     radarid,
     catalog,
-    clustered_events,
-    output,
-    clobber=False,
-    stdev=False,
-    jitter=False,
-    savestates=False,
-    rangeratescaling=0.2,
-    rangescaling=1.0,
-    targetepoch=None,
+    events_dir: str | Path,
+    output: str | Path,
+    clobber: bool = False,
+    jitter: bool = False,
+    savestates: bool = False,
+    rangeratescaling: float = 0.2,
+    rangescaling: float = 1.0,
+    targetepoch: Optional[str | dt.datetime | dt.date | npt.NDArray] = None,
+    comm: CommObject = CommMock(),
 ):
     """
-    Compute Radar Cross Section and estinate SNR and diameter from measured SNR
+    Compute Radar Cross Section and estimate SNR and diameter from measured SNR
 
     Params
     ------
@@ -535,181 +420,130 @@ def radar_sd_correlator(
 
     """
 
-    if comm is not None:
-        print("MPI detected")
-        if comm.size > 1:
-            print("Using MPI...")
-
-    s_dr = rangeratescaling
-    s_r = rangescaling
+    dv_scale = rangeratescaling
+    dr_scale = rangescaling
+    meta_vars = ["dr_scale", "dv_scale"]
 
     radar = getattr(sorts.radars, radarid)
     for station in radar.rx + radar.tx:
         station.min_elevation = 0
 
-    tle_pth = pathlib.Path(catalog).resolve()
-    output_pth = pathlib.Path(output).resolve()
-    input_pth = pathlib.Path(clustered_events).resolve()
+    tle_pth = Path(catalog).resolve()
+    output = Path(output).resolve()
+    events_dir = Path(events_dir).resolve()
 
-    if stdev:
-        meta_vars = ["r_std", "v_std"]
+    events = [event for event in events_dir.iterdir() if event.is_dir]
+    measurements = []
+    for event in events:
+        event_data: tuple[MFOutArgs, ExpDef, GMFCfgParams, GMFProParams] = list(
+            hardtarget.load_analysed_data(event)
+        )[0]
+        event_output, exp, _, _ = event_data
+        measurement = {
+            "r": event_output.r_vec,  # two way
+            "v": event_output.v_vec,  # two way
+            "t": event_output.t,
+            "times": Time(event_output.t, format="unix", scale="utc"),
+            "epoch": event_output.epoch_us,
+            "tx": radar.tx[0],
+            "rx": radar.rx[0],
+            "measurement_num": len(event_output.t),
+            "dr_scale": dr_scale,
+            "dv_scale": dv_scale,
+        }
+        measurements.append(measurement)
+
+    print("Loading TLE population")
+    pop = sorts.population.tle_catalog(tle_pth, cartesian=False)
+    if targetepoch is not None:
+        targetepoch = Time(targetepoch, format="iso", scale="utc").mjd
+
+    # choosing TLEs close to the observation window
+    pop.unique(target_epoch=targetepoch)
+
+    # correlate requires output in ECEF
+    pop.out_frame = "ITRS"
+    print(f"Population size: {len(pop)}")
+    print("Correlating measurements and population")
+
+    if output.is_file() and not clobber:
+        print("Loading correlation data from cache")
+        with h5py.File(output, "r") as hf:
+            metric = hf["matched_object_metric"]
+            indices = hf["matched_object_index"]
+            cdat = hf["object_index"]
+            metric = metric[:]
+            indices = indices[:]
+            cdat = cdat[:]
     else:
-        meta_vars = []
+        comm.barrier()
 
-    if jitter:
-        propagation_handling = jitter_propagation_handling
-    else:
-        propagation_handling = default_propagation_handling
-
-    meta_vars.append("dr_scale")
-    meta_vars.append("dv_scale")
-
-    input_files = input_pth.glob("*.pkl")
-    input_files = sorted(input_files)
-
-    for in_file in input_files:
-        print("Loading monostatic measurements")
-        h5_file = (in_file.name.split("."))[0] + ".h5"
-        output_file = output_pth / h5_file
-        measurements = []
-        with open(str(in_file), "rb") as filer:
-            h_det = pickle.load(filer)
-            t = []  # unix time
-            r = []  # meters
-            v = []  # meters/s
-            for event in h_det.events:
-                epoch = event.epoch
-                snr = event.snr
-                snrid = np.argmax(snr)
-                t.append(epoch + event.t[snrid])
-                r.append(event.range[snrid])
-                v.append(event.range_rate[snrid])
-
-            t = np.array(t)
-            r = np.array(r)
-            v = np.array(v)
-
-            inds = np.argsort(t)
-            t = t[inds]
-            r = r[inds]
-            v = v[inds]
-
-            times = Time(t, format="unix", scale="utc")
-            epoch = times[0]
-            t = (times - epoch).sec
-
-            # #######################
-            # This is the interface layer between the input
-            # data type and the correlator
-            # #######################
-            dat = {
-                "r": r * 2,  # two way
-                "v": v * 2,  # two way
-                "t": t,
-                "times": times,
-                "epoch": epoch,
-                "tx": radar.tx[0],
-                "rx": radar.rx[0],
-                "measurement_num": len(t),
-                "dr_scale": s_r,
-                "dv_scale": s_dr,
-            }
-
-            if stdev:
-                dat["r_std"] = h_det["r_std"][()]
-                dat["v_std"] = h_det["v_std"][()]
-
-            measurements.append(dat)
-
-        print("Loading TLE population")
-        pop = sorts.population.tle_catalog(tle_pth, cartesian=False)
-        if targetepoch is not None:
-            targetepoch = Time(targetepoch, format="iso", scale="utc").mjd
-
-        # choosing TLEs close to the observation window
-        pop.unique(target_epoch=targetepoch)
-
-        # correlate requires output in ECEF
-        pop.out_frame = "ITRS"
-        print(f"Population size: {len(pop)}")
-        print("Correlating measurements and population")
-
-        if output_file.is_file() and not clobber:
-            print("Loading correlation data from cache")
-            with h5py.File(output_file, "r") as hf:
-                metric = hf["matched_object_metric"]
-                indices = hf["matched_object_index"]
-                cdat = hf["object_index"]
-                metric = metric[:]
-                indices = indices[:]
-                cdat = cdat[:]
+        if jitter:
+            propagation_handling = jitter_propagation_handling
         else:
-            if comm is not None:
-                comm.barrier()
+            propagation_handling = default_propagation_handling
 
-            MPI = comm is not None and comm.size > 1
+        # Correlate all objects in the catalogue
+        indices, metric, correlated_data = sorts.correlate(
+            measurements=measurements,
+            population=pop,
+            n_closest=1,  # Number of closest matches to save
+            meta_variables=meta_vars,
+            metric=vector_diff_metric,
+            sorting_function=lambda x: np.argsort(x["metric"], axis=0),
+            metric_dtype=res_t,
+            metric_reduce=None,
+            scalar_metric=False,
+            propagation_handling=propagation_handling,
+            MPI=comm.size > 1,
+            save_states=savestates,
+        )
 
-            # Correlate all objects in the catalogue
-            indices, metric, correlated_data = sorts.correlate(
-                measurements=measurements,
-                population=pop,
-                n_closest=1,  # Number of closest matches to save
-                meta_variables=meta_vars,
-                metric=vector_diff_metric,
-                sorting_function=lambda x: np.argsort(x["metric"], axis=0),
-                metric_dtype=res_t,
-                metric_reduce=None,
-                scalar_metric=False,
-                propagation_handling=propagation_handling,
-                MPI=MPI,
+        # Bi-modal distribution approach to select correlated objects
+        select, not_select = population_analysis(
+            radarid,
+            metric,
+            measurements,
+            output,
+            threshold=None,
+            range_rate_scaling=None,
+            range_scaling=None,
+            format=None,
+        )
+
+        # Save data
+        if comm.rank == 0:
+            save_correlated_data(
+                output,
+                indices,
+                metric,
+                correlated_data,
+                measurements,
+                select,
+                not_select,
+                meta=dict(
+                    radar_name=radarid,
+                    tx_lat=radar.tx[0].lat,
+                    tx_lon=radar.tx[0].lon,
+                    tx_alt=radar.tx[0].alt,
+                    rx_lat=radar.rx[0].lat,
+                    rx_lon=radar.rx[0].lon,
+                    rx_alt=radar.rx[0].alt,
+                    range_scaling=dr_scale,
+                    range_rate_scaling=dv_scale,
+                ),
                 save_states=savestates,
             )
 
-            # Bi-modal distribution approach to select correlated objects
-            select, not_select = population_analysis(
-                radarid,
-                metric,
-                measurements,
-                output_pth,
-                threshold=None,
-                range_rate_scaling=None,
-                range_scaling=None,
-                format=None,
-            )
-
-            # Save data
-            if comm is None or comm.rank == 0:
-                save_correlated_data(
-                    output_file,
-                    indices,
-                    metric,
-                    correlated_data,
-                    measurements,
-                    select,
-                    not_select,
-                    meta=dict(
-                        radar_name=radarid,
-                        tx_lat=radar.tx[0].lat,
-                        tx_lon=radar.tx[0].lon,
-                        tx_alt=radar.tx[0].alt,
-                        rx_lat=radar.rx[0].lat,
-                        rx_lon=radar.rx[0].lon,
-                        rx_alt=radar.rx[0].alt,
-                        range_scaling=s_r,
-                        range_rate_scaling=s_dr,
-                    ),
-                    save_states=savestates,
+    if comm.rank == 0:
+        print("Individual measurement match metric:")
+        for mind, (ind, dst) in enumerate(zip(indices.T, metric.T)):
+            print(f"measurement = {mind}")
+            for res in range(len(ind)):
+                msg = (
+                    f"-- result rank = {res}",
+                    f" | object ind = {ind[res]}",
+                    f" | metric = {dst[res]}",
+                    f" | obj = {pop['oid'][ind[res]]}",
                 )
-
-        if comm is None or comm.rank == 0:
-            print("Individual measurement match metric:")
-            for mind, (ind, dst) in enumerate(zip(indices.T, metric.T)):
-                print(f"measurement = {mind}")
-                for res in range(len(ind)):
-                    msg = (
-                        f"-- result rank = {res}",
-                        f" | object ind = {ind[res]}",
-                        f" | metric = {dst[res]}",
-                        f" | obj = {pop['oid'][ind[res]]}",
-                    )
-                    print(msg)
+                print(msg)

@@ -1,5 +1,17 @@
-def main(input_args=None):
-    parser = argparse.ArgumentParser(description="Download tle snapshot from space-track")
+import argparse
+import datetime as dt
+import getpass
+import re
+import subprocess
+import sys
+
+import spacetrack
+
+from resordan.cli.commands import add_command
+from resordan.space_track_data.space_track_download import fetch_object_tle, fetch_publish_tle
+
+
+def parser_build(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
     parser.add_argument(
         "start_date",
         type=str,
@@ -20,22 +32,23 @@ def main(input_args=None):
         "--name", "-n", default=None, help='Name of the object to match with the "like" operator'
     )
 
-    if input_args is None:
-        args = parser.parse_args()
-    else:
-        args = parser.parse_args(input_args)
+    return parser
+
+
+def main(args: argparse.Namespace) -> None:
+    _iso_fmt = "%Y-%m-%dT%H:%M:%S"
 
     # end date argument can be ISO format datetime or 'now'
     if args.end_date == "now":
-        dt1 = datetime.now()
+        dt1 = dt.datetime.now()
     else:
-        dt1 = datetime.strptime(args.end_date, _iso_fmt)
+        dt1 = dt.datetime.strptime(args.end_date, _iso_fmt)
 
     # start date argument can be absolute or timedelta
     try:
         dt0 = dt1 - parse_timedelta(args.start_date)
     except AssertionError:
-        dt0 = datetime.strptime(args.start_date, _iso_fmt)
+        dt0 = dt.datetime.strptime(args.start_date, _iso_fmt)
 
     # Read credentials
     if args.credentials is not None:
@@ -64,3 +77,39 @@ def main(input_args=None):
     for line in lines:
         args.output.write(line + "\n")
         lineno += 1
+
+
+def parse_timedelta(time_str: str) -> dt.timedelta:
+    """
+    Parse a time string e.g. (2h13m) into a timedelta object.
+
+    Modified from virhilo's answer at https://stackoverflow.com/a/4628148/851699
+
+    Args:
+        time_str: A string identifying a duration.  (eg. 2h13m)
+    Returns:
+         A datetime.timedelta object
+    """
+
+    _td_regx = re.compile(
+        r"^((?P<days>[\.\d]+?)d)? *((?P<hours>[\.\d]+?)h)? "
+        + r"*((?P<minutes>[\.\d]+?)m)? *((?P<seconds>[\.\d]+?)s)?$"
+    )
+
+    parts = _td_regx.match(time_str)
+    assert parts is not None, (
+        f"Could not parse any time information from '{time_str}'.  "
+        + "Examples of valid strings: '8h', '2d8h5m20s', '2m4s'"
+    )
+    time_params = {name: float(param) for name, param in parts.groupdict().items() if param}
+    return dt.timedelta(**time_params)
+
+
+add_command(
+    name="download-tle",
+    function=main,
+    parser_build=parser_build,
+    add_parser_args=dict(
+        description=" Download tle snapshot from space-track",
+    ),
+)

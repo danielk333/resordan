@@ -27,11 +27,13 @@ dependencies = [
   "matplotlib >= 2.2.2",
   "mpmath",
   "numpy >= 1.19.5",
+  "pyant",
   "pyant >= 1.1.0",
   "pyorb",
   "radardef >= 0.5.0",
   "scikit-learn",
   "similaritymeasures",
+  "sorts",
   "spacetrack",
   "strenum ; python_version<'3.11'"
 ]
