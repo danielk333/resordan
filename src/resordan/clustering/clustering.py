@@ -219,8 +219,25 @@ def cluster_search(
         comm=comm,
     )
 
-    gmf_out = load_data(res, output)
-    windows, inds = event_windows(gmf_out.r_vec, gmf_out.snr, detector_cfg)
+    if comm.rank == 0:
+        gmf_out = load_data(res, output)
+        r_vec = gmf_out.r_vec
+        v_vec = gmf_out.v_vec
+        a_vec = gmf_out.a_vec
+        t = gmf_out.t
+        snr = gmf_out.snr
+        epoch_us = gmf_out.epoch_us
+    else:
+        r_vec = v_vec = a_vec = t = snr = epoch_us = None
+
+    r_vec = comm.bcast(r_vec, root=0)
+    v_vec = comm.bcast(v_vec, root=0)
+    a_vec = comm.bcast(a_vec, root=0)
+    t = comm.bcast(t, root=0)
+    snr = comm.bcast(snr, root=0)
+    epoch_us = comm.bcast(epoch_us, root=0)
+
+    windows, inds = event_windows(r_vec, snr, detector_cfg)
     tot_windows = len(windows)
     windows = windows[comm.rank : tot_windows : comm.size]
 
@@ -236,18 +253,18 @@ def cluster_search(
     events = []
     for window in windows:
         if is_event_detected(
-            gmf_out.r_vec[window],
-            gmf_out.v_vec[window],
-            gmf_out.a_vec[window],
-            gmf_out.t[window],
+            r_vec[window],
+            v_vec[window],
+            a_vec[window],
+            t[window],
             detector_cfg,
         ):
             events.append(
                 Event(
-                    start_ipp=gmf_out.t[window[0]] * 1e6 // data.exp_def.t_ipp_usec,
-                    end_ipp=-(gmf_out.t[window[-1]] * 1e6 // -data.exp_def.t_ipp_usec),
+                    start_ipp=t[window[0]] * 1e6 // data.exp_def.t_ipp_usec,
+                    end_ipp=-(t[window[-1]] * 1e6 // -data.exp_def.t_ipp_usec),
                     event_indices=window,
-                    event_date=np.datetime64(int(gmf_out.t[window[0]] * 1e6 + gmf_out.epoch_us), "us"),
+                    event_date=np.datetime64(int(t[window[0]] * 1e6 + epoch_us), "us"),
                     event_search_executed=np.datetime64(dt.datetime.now()),
                     type="resident_space_object",
                 )
@@ -275,8 +292,8 @@ def cluster_search(
         event_indicies=inds,
         config=(detector_cfg, gmf_cfg),
         exp_def=data.exp_def,
-        clustering_start_us=(gmf_out.t[0] * 1e6 + gmf_out.epoch_us),
-        clustering_end_us=(gmf_out.t[1] * 1e6 + gmf_out.epoch_us),
+        clustering_start_us=(t[0] * 1e6 + epoch_us),
+        clustering_end_us=(t[1] * 1e6 + epoch_us),
         file=data.path,
     )
 
