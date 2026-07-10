@@ -8,14 +8,17 @@ import h5py
 import hardtarget
 import numpy as np
 import numpy.typing as npt
+import radardef
 import scipy.stats as st
 import sorts
 from astropy.time import Time
 from hardtarget.target_estimation.gmf.types import GMFCfgParams, GMFProParams
 from hardtarget.target_estimation.types import MFOutArgs
+from radardef import RadarStation
 from radardef.tools.mpi_tools import CommMock, CommObject
 from radardef.types import ExpDef
 from scipy.optimize import curve_fit
+from typing_extensions import Any
 
 """
 Correlation analysis between radar measurements and a catalogue of know objetcs.
@@ -422,11 +425,11 @@ def radar_sd_correlator(
 
     dv_scale = rangeratescaling
     dr_scale = rangescaling
-    meta_vars = ["dr_scale", "dv_scale"]
+    meta_vars = ["r", "v", "dr_scale", "dv_scale"]
 
-    radar = getattr(sorts.radars, radarid)
-    for station in radar.rx + radar.tx:
-        station.min_elevation = 0
+    radar = radardef.radar_stations.eiscat.EiscatVHF()
+    # for station in radar.rx + radar.tx:
+    #    station.min_elevation = 0
 
     tle_pth = Path(catalog).resolve()
     output = Path(output).resolve()
@@ -439,22 +442,15 @@ def radar_sd_correlator(
             hardtarget.load_analysed_data(event)
         )[0]
         event_output, exp, _, _ = event_data
-        measurement = {
-            "r": event_output.r_vec,  # two way
-            "v": event_output.v_vec,  # two way
-            "t": event_output.t,
-            "times": Time(event_output.t, format="unix", scale="utc"),
-            "epoch": event_output.epoch_us,
-            "tx": radar.tx[0],
-            "rx": radar.rx[0],
-            "measurement_num": len(event_output.t),
-            "dr_scale": dr_scale,
-            "dv_scale": dv_scale,
-        }
+        breakpoint()
+        measurement = generate_measurement_point(
+            data=event_output, exp_def=exp, radar=radar, dr_scale=dr_scale, dv_scale=dv_scale
+        )
         measurements.append(measurement)
+        break  # TODO: REMOVE!
 
     print("Loading TLE population")
-    pop = sorts.population.tle_catalog(tle_pth, cartesian=False)
+    pop = sorts.population.tle_catalog(tle_pth, degrees=True)
     if targetepoch is not None:
         targetepoch = Time(targetepoch, format="iso", scale="utc").mjd
 
@@ -523,12 +519,12 @@ def radar_sd_correlator(
                 not_select,
                 meta=dict(
                     radar_name=radarid,
-                    tx_lat=radar.tx[0].lat,
-                    tx_lon=radar.tx[0].lon,
-                    tx_alt=radar.tx[0].alt,
-                    rx_lat=radar.rx[0].lat,
-                    rx_lon=radar.rx[0].lon,
-                    rx_alt=radar.rx[0].alt,
+                    tx_lat=radar.lat,
+                    tx_lon=radar.lon,
+                    tx_alt=radar.alt,
+                    rx_lat=radar.lat,
+                    rx_lon=radar.lon,
+                    rx_alt=radar.alt,
                     range_scaling=dr_scale,
                     range_rate_scaling=dv_scale,
                 ),
@@ -547,3 +543,53 @@ def radar_sd_correlator(
                     f" | obj = {pop['oid'][ind[res]]}",
                 )
                 print(msg)
+
+
+def generate_measurement_point(
+    data: MFOutArgs,
+    exp_def: ExpDef,
+    radar: RadarStation,
+    dr_scale: Optional[float] = None,
+    dv_scale: Optional[float] = None,
+) -> dict[str, Any]:
+    measurement = {
+        "r": data.r_vec,  # two way
+        "v": data.v_vec,  # two way
+        "t": data.t,
+        "times": Time(data.t, format="unix", scale="utc"),
+        "epoch": Time(data.epoch_us * 1e-6, format="unix", scale="utc"),
+        "tx": sorts.radar.TX(
+            lat=radar.lat,
+            lon=radar.lon,
+            alt=radar.alt,
+            min_elevation=radar.min_elevation,
+            beam=radar.beam,
+            power=radar.power,
+            bandwidth=1 / (exp_def.baud_length_usec * 1e-6),  # TODO WRONG
+            duty_cycle=0.1,  # TODO WRONG
+            pulse_length=(exp_def.t_tx_end_usec - exp_def.t_tx_start_usec) * 1e-6,
+            ipp=exp_def.t_ipp_usec * 1e-6,
+            n_ipp=len(data.t),
+            frequency=exp_def.radar_frequency * 1e6,
+            beam_parameters=radar.beam_parameters,
+        ),
+        "rx": sorts.radar.RX(
+            lat=radar.lat,
+            lon=radar.lon,
+            alt=radar.alt,
+            min_elevation=radar.min_elevation,
+            beam=radar.beam,
+            noise=1,  # TODO,
+            frequency=exp_def.radar_frequency * 1e6,
+            beam_parameters=radar.beam_parameters,
+        ),
+        "measurement_num": len(data.t),
+    }
+
+    if dr_scale:
+        measurement["dr_scale"] = dr_scale
+
+    if dv_scale:
+        measurement["dv_scale"] = dv_scale
+
+    return measurement

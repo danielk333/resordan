@@ -6,7 +6,6 @@ from resordan.correlator import radar_sd_correlator
 
 def parser_build(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
-    parser = argparse.ArgumentParser(description="Calculate TLE catalog correlation for a beampark")
     parser.add_argument("radar", type=str, help="The observing radar system")
     parser.add_argument("catalog", type=str, help="TLE catalog path")
     parser.add_argument("input", type=str, help="Observation data folder/file")
@@ -58,7 +57,6 @@ add_command(
     function=main,
     parser_build=parser_build,
     add_parser_args=dict(
-        description=" Estimate RCS \
-        values for target using correlation and TLE",
+        description=" Calculate TLE catalog correlation for a beampark",
     ),
 )

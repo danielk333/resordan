@@ -24,7 +24,7 @@ def fetch_publish_tle(epoch_dt: dt.datetime, st_user: str, st_passwd: str) -> li
     dt0 = epoch_dt - dt.timedelta(hours=24)
     dt1 = epoch_dt - dt.timedelta(hours=1)
     drange = spacetrack.operators.inclusive_range(dt0, dt1)
-    return list(st.tle_publish(iter_lines=True, orderby="TLE_LINE1", format="tle", publish_epoch=drange))
+    return list(st.gp_history(iter_lines=True, orderby="TLE_LINE1", format="tle", creation_date=drange))
 
 
 def fetch_object_tle(norad_cat_id: int, drange: str, st_user: str, st_passwd: str) -> list[str]:

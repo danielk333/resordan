@@ -287,6 +287,8 @@ def cluster_search(
 
         events = comm.bcast(events, root=0)
 
+    events.sort()
+
     cluster = Cluster(
         events=events,
         event_indicies=inds,
