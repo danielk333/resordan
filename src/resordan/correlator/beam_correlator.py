@@ -18,7 +18,10 @@ from radardef import RadarStation
 from radardef.tools.mpi_tools import CommMock, CommObject
 from radardef.types import ExpDef
 from scipy.optimize import curve_fit
+from sorts.space_object import SpaceObject
 from typing_extensions import Any
+
+# from resordan.plot.plot_beam_correlator import plot_analysis
 
 """
 Correlation analysis between radar measurements and a catalogue of know objetcs.
@@ -49,15 +52,21 @@ except ImportError:
     comm = None
 
 
-def default_propagation_handling(obj, t, t_measurement_indices, measurements):
+def default_propagation_handling(obj: SpaceObject, t, t_measurement_indices, measurements):
     """
     Get states for time t
     """
-    states = obj.get_state(t)
+    prop = sorts.propagator.Sgp4(
+        settings=sorts.propagator.Sgp4Settings(
+            out_frame="ITRS",
+        )
+    )
+
+    states = prop.propagate(obj, t)
     return states
 
 
-def jitter_propagation_handling(obj, t, t_measurement_indices, measurements):
+def jitter_propagation_handling(obj: SpaceObject, t, t_measurement_indices, measurements):
     """
     Get states for t_jitter
     """
@@ -66,7 +75,7 @@ def jitter_propagation_handling(obj, t, t_measurement_indices, measurements):
     ret_shape = t_get.shape
     t_get.shape = (t_get.size,)
 
-    states = obj.get_state(t_get)
+    states = default_propagation_handling(obj, t_get, t_measurement_indices, measurements)
     states.shape = (6,) + ret_shape
 
     return states
@@ -438,16 +447,17 @@ def radar_sd_correlator(
     events = [event for event in events_dir.iterdir() if event.is_dir]
     measurements = []
     for event in events:
-        event_data: tuple[MFOutArgs, ExpDef, GMFCfgParams, GMFProParams] = list(
-            hardtarget.load_analysed_data(event)
-        )[0]
+        try:
+            event_data: tuple[MFOutArgs, ExpDef, GMFCfgParams, GMFProParams] = list(
+                hardtarget.load_analysed_data(event)
+            )[0]
+        except:
+            continue
         event_output, exp, _, _ = event_data
-        breakpoint()
         measurement = generate_measurement_point(
             data=event_output, exp_def=exp, radar=radar, dr_scale=dr_scale, dv_scale=dv_scale
         )
         measurements.append(measurement)
-        break  # TODO: REMOVE!
 
     print("Loading TLE population")
     pop = sorts.population.tle_catalog(tle_pth, degrees=True)
@@ -562,7 +572,7 @@ def generate_measurement_point(
             lat=radar.lat,
             lon=radar.lon,
             alt=radar.alt,
-            min_elevation=radar.min_elevation,
+            min_elevation=0,  # TODO
             beam=radar.beam,
             power=radar.power,
             bandwidth=1 / (exp_def.baud_length_usec * 1e-6),  # TODO WRONG
@@ -577,7 +587,7 @@ def generate_measurement_point(
             lat=radar.lat,
             lon=radar.lon,
             alt=radar.alt,
-            min_elevation=radar.min_elevation,
+            min_elevation=0,  # TODO
             beam=radar.beam,
             noise=1,  # TODO,
             frequency=exp_def.radar_frequency * 1e6,

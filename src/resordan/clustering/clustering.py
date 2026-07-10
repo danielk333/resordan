@@ -225,7 +225,7 @@ def cluster_search(
         v_vec = gmf_out.v_vec
         a_vec = gmf_out.a_vec
         t = gmf_out.t
-        snr = gmf_out.snr
+        snr = gmf_out.snr_vec
         epoch_us = gmf_out.epoch_us
     else:
         r_vec = v_vec = a_vec = t = snr = epoch_us = None
@@ -237,7 +237,7 @@ def cluster_search(
     snr = comm.bcast(snr, root=0)
     epoch_us = comm.bcast(epoch_us, root=0)
 
-    windows, inds = event_windows(r_vec, snr, detector_cfg)
+    windows, detected_inds = event_windows(r_vec, snr, detector_cfg)
     tot_windows = len(windows)
     windows = windows[comm.rank : tot_windows : comm.size]
 
@@ -291,7 +291,7 @@ def cluster_search(
 
     cluster = Cluster(
         events=events,
-        event_indicies=inds,
+        event_indicies=detected_inds,
         config=(detector_cfg, gmf_cfg),
         exp_def=data.exp_def,
         clustering_start_us=(t[0] * 1e6 + epoch_us),

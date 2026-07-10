@@ -33,7 +33,7 @@ dependencies = [
   "radardef >= 0.5.0",
   "scikit-learn",
   "similaritymeasures",
-  "sorts",
+  "sorts @ git+https://gitlab.irf.se/danielk/sorts.git@develop",
   "spacetrack",
   "strenum ; python_version<'3.11'"
 ]

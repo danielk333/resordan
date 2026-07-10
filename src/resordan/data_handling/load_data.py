@@ -75,6 +75,18 @@ def load_object_from_group(group: h5py.Group, object_type: type[GenericObject]) 
                     else:
                         sub_data.append(h5_section[sub_key])
                 data = sub_data
+            elif data_type.__name__ == "tuple":
+                # sub_data = []
+                # keys = list(h5_section.keys())
+                # for i, sub_type in enumerate(data_type.__args__):
+                # list of dataclass or named tuple
+                #    if is_dataclass(sub_type) or is_namedtuple(sub_type):
+                #        sub_data.append(load_object_from_group(keys[i], sub_type))
+                #    else:
+                #        sub_data.append(keys[i])
+                # data = tuple(sub_data)
+                data = None
+                # TODO!! Load configurations properly
             else:
                 # case of a Named tuple or dataclass
                 data = load_object_from_group(h5_section, data_type)
