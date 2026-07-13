@@ -14,7 +14,7 @@ class DetectorConfig:
 
     snr_db_threshold: float = 15
     loss_weights: tuple[float, float] = (1e-3, 1e-3)
-    loss_threshold: float = 10
+    loss_threshold: float = 15
     min_n_samples: int = 5
     split_ipp_diff: int = 4
     split_range_diff: float = 500.0

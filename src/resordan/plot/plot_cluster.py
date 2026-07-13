@@ -32,8 +32,7 @@ def plot_cluster(
     n_ipps = len(gmf_analysis.r_vec)
 
     # Create a 3x3 grid that's 16 times 9 inches big
-    fig, axs = plt.subplots(2, 3)
-    fig.set_size_inches(16, 9)
+    fig, axs = plt.subplots(2, 2)
 
     # Create title
     if isinstance(data, DataLoader):
@@ -60,7 +59,13 @@ def plot_cluster(
         "IPP [1]",
         "window range match",
     )
-
+    plot_highlight_match(
+        axs[0, 1],
+        cluster.event_indicies,
+        gmf_analysis.v_vec,
+        "IPP [1]",
+        "window velocity ",
+    )
     plot_highlight_match(
         axs[1, 0],
         cluster.event_indicies,
@@ -68,28 +73,14 @@ def plot_cluster(
         "IPP [1]",
         "window snr match",
     )
-    plot_highlight_match(
-        axs[1, 1],
-        cluster.event_indicies,
-        gmf_analysis.v_vec,
-        "IPP [1]",
-        "window velocity ",
-    )
-    # plot_highlight_match(
-    #    axs[1, 2],
-    #    events.meteor_indicies,
-    #    echo.doppler_std,
-    #    "IPP [1]",
-    #    "Doppler shift moving STD",
-    # )
 
     # Create x-axis for each ipp
     pulse_ind = np.arange(n_ipps)
     detections = np.zeros(n_ipps, dtype=bool)
     detections[cluster.event_indicies] = True
-    axs[1, 2].plot(pulse_ind, detections)
-    axs[1, 2].set_xlabel("IPP [1]")
-    axs[1, 2].set_ylabel("SNR above limit")
+    axs[1, 1].plot(pulse_ind, detections)
+    axs[1, 1].set_xlabel("IPP [1]")
+    axs[1, 1].set_ylabel("Event detctions")
 
     # TODO: Can this be remade?
     start_ipps = [event.start_ipp for event in cluster.events]

@@ -15,7 +15,6 @@ from hardtarget.types import AnalysedResult
 from radardef.components import DataLoader
 from radardef.tools.mpi_tools import CommBar, CommMock, CommObject
 from radardef.types import ExpDef
-from scipy.signal import medfilt  # type: ignore[attr-defined]
 
 from resordan.clustering.types import Cluster, DetectorConfig, Event
 from resordan.data_handling.store_data import store_cluster
@@ -82,9 +81,7 @@ def is_event_detected(
     return detected
 
 
-def event_windows(
-    r_vec: npt.NDArray, snr: npt.NDArray, cfg: DetectorConfig
-) -> tuple[list[npt.NDArray], npt.NDArray]:
+def event_windows(r_vec: npt.NDArray, snr: npt.NDArray, cfg: DetectorConfig) -> list[npt.NDArray]:
     """
     Splits the data into windows of possible detected objects and range differences.
 
@@ -94,7 +91,7 @@ def event_windows(
         cfg: configuration parameters
 
     Returns
-        List of windows, where each windows is a numpy array of the grouped samples. A complete indicies list aswell.
+        List of windows, where each windows is a numpy array of the grouped samples,
 
 
     """
@@ -114,14 +111,15 @@ def event_windows(
     ipp_split = indicies_diff >= cfg.split_ipp_diff
 
     split_indicies = np.argwhere(ipp_split >= 1).flatten()
-    ipp_windows = np.split(detected_inds, split_indicies)
+    ipp_windows = np.split(detected_inds, split_indicies + 1)
 
     windows = []
 
     for window in ipp_windows:
         if len(window) >= cfg.min_n_samples:
             # Split windows if there is a range gap within the window
-            r_meters = medfilt(r_vec[window].astype(int))  # Filter out temporary spikes
+            # r_meters = medfilt(r_vec[window].astype(int))  # Filter out temporary spikes
+            r_meters = r_vec[window]
             r_diff = np.diff(r_meters)
             idx_splits = np.where(np.abs(r_diff) > cfg.split_range_diff)[0] + 1
 
@@ -133,7 +131,7 @@ def event_windows(
             else:
                 windows.append(window)
 
-    return windows, detected_inds
+    return windows
 
 
 def load_data(result: AnalysedResult, output: Optional[str | Path] = None) -> MFOutArgs:
@@ -237,7 +235,7 @@ def cluster_search(
     snr = comm.bcast(snr, root=0)
     epoch_us = comm.bcast(epoch_us, root=0)
 
-    windows, detected_inds = event_windows(r_vec, snr, detector_cfg)
+    windows = event_windows(r_vec, snr, detector_cfg)
     tot_windows = len(windows)
     windows = windows[comm.rank : tot_windows : comm.size]
 
@@ -252,17 +250,11 @@ def cluster_search(
 
     events = []
     for window in windows:
-        if is_event_detected(
-            r_vec[window],
-            v_vec[window],
-            a_vec[window],
-            t[window],
-            detector_cfg,
-        ):
+        if is_event_detected(r_vec[window], v_vec[window], a_vec[window], t[window], detector_cfg):
             events.append(
                 Event(
-                    start_ipp=t[window[0]] * 1e6 // data.exp_def.t_ipp_usec,
-                    end_ipp=-(t[window[-1]] * 1e6 // -data.exp_def.t_ipp_usec),
+                    start_ipp=window[0],
+                    end_ipp=window[-1],
                     event_indices=window,
                     event_date=np.datetime64(int(t[window[0]] * 1e6 + epoch_us), "us"),
                     event_search_executed=np.datetime64(dt.datetime.now()),
@@ -291,7 +283,7 @@ def cluster_search(
 
     cluster = Cluster(
         events=events,
-        event_indicies=detected_inds,
+        event_indicies=np.concatenate([event.event_indices for event in events]),
         config=(detector_cfg, gmf_cfg),
         exp_def=data.exp_def,
         clustering_start_us=(t[0] * 1e6 + epoch_us),
