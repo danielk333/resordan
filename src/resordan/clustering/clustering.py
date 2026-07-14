@@ -180,7 +180,7 @@ def cluster_search(
     progress: bool | CommBar = False,
     output: Optional[str | Path] = None,
     comm: CommObject = CommMock(),
-) -> Cluster:
+) -> tuple[Cluster, Path, Path]:
     """
     Gather cluster of resident space object events.
 
@@ -253,8 +253,8 @@ def cluster_search(
         if is_event_detected(r_vec[window], v_vec[window], a_vec[window], t[window], detector_cfg):
             events.append(
                 Event(
-                    start_ipp=window[0],
-                    end_ipp=window[-1],
+                    start_ipp=window[0] * gmf_cfg.n_ipp,
+                    end_ipp=window[-1] * gmf_cfg.n_ipp,
                     event_indices=window,
                     event_date=np.datetime64(int(t[window[0]] * 1e6 + epoch_us), "us"),
                     event_search_executed=np.datetime64(dt.datetime.now()),
@@ -292,6 +292,7 @@ def cluster_search(
     )
 
     if comm.rank == 0 and output:
+        output = Path(output)
         store_cluster(cluster, Path(output).resolve())
 
-    return cluster
+    return cluster, output, res["file_dir"]

@@ -6,6 +6,7 @@ import hardtarget
 import matplotlib.pyplot as plt
 import numpy as np
 import numpy.typing as npt
+from hardtarget.target_estimation.gmf.types import GMFCfgParams
 from hardtarget.target_estimation.types import MFOutArgs
 from matplotlib.axes import Axes
 from radardef.components import DataLoader
@@ -16,6 +17,7 @@ from resordan.clustering.types import Cluster
 def plot_cluster(
     cluster: Cluster,
     gmf_analysis: MFOutArgs,
+    config: GMFCfgParams,
     data: Optional[DataLoader] = None,
     save_as_image: bool = False,
     save_location: Optional[str | Path] = None,
@@ -83,8 +85,8 @@ def plot_cluster(
     axs[1, 1].set_ylabel("Event detctions")
 
     # TODO: Can this be remade?
-    start_ipps = [event.start_ipp for event in cluster.events]
-    end_ipps = [event.end_ipp for event in cluster.events]
+    start_ipps = [event.start_ipp // config.n_ipp for event in cluster.events]
+    end_ipps = [event.end_ipp // config.n_ipp for event in cluster.events]
 
     colors = plt.cm.rainbow(np.linspace(0, 1, len(cluster.events)))  # type: ignore[attr-defined]
 

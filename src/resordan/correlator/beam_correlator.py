@@ -298,8 +298,6 @@ def population_analysis(
     y = metric["dv"] * 1e-3
     m = metric["metric"] * 1e-3
     inds = np.logical_not(np.logical_or(np.isnan(x), np.isnan(y)))
-    xp = x[inds]
-    yp = y[inds]
 
     log10_elip_dst = np.log10(m[np.logical_not(np.isnan(m))])
     num = int(np.round(np.sqrt(len(log10_elip_dst))))
@@ -321,22 +319,12 @@ def population_analysis(
             np.std(log10_elip_dst) * 0.5,
             np.max(count) * 0.5,
         )
-        params, cov = curve_fit(bimodal, bin_centers, count, start)
+        params, cov = curve_fit(bimodal, bin_centers, count, start, maxfev=100000)
 
         # this is intersection and is better estimate i think
         log_threshold_sample = np.linspace(params[0], params[3], 1000)
         log_threshold_intersection = np.argmin(bimodal(log_threshold_sample, *params))
         threshold_est = 10 ** log_threshold_sample[log_threshold_intersection]
-        # threshold_est = 10**((params[0] + params[3])*0.5)
-
-        print(f"ESTIMATED threshold: {threshold_est * 1e3}")
-
-    # Loading clustering data
-    r = measurements[0]["r"] / 2 / 1e3
-    v = measurements[0]["v"] / 2 / 1e3
-    t = measurements[0]["t"]
-    epoch = measurements[0]["epoch"]
-    t = t - t.min()
 
     # selection
     if threshold is None:
@@ -349,55 +337,6 @@ def population_analysis(
         np.logical_not(np.isnan(m)),
     ).flatten()
     not_select = np.logical_not(select)
-
-    if num < 10:
-        plot_analysis(
-            name,
-            metric,
-            epoch,
-            xp,
-            yp,
-            scale_x,
-            scale_y,
-            threshold,
-            threshold_,
-            threshold_est,
-            log10_elip_dst,
-            r,
-            t,
-            v,
-            select,
-            not_select,
-            out_path,
-            format,
-            None,
-            None,
-            None,
-        )
-    else:
-        plot_analysis(
-            name,
-            metric,
-            epoch,
-            xp,
-            yp,
-            scale_x,
-            scale_y,
-            threshold,
-            threshold_,
-            threshold_est,
-            log10_elip_dst,
-            r,
-            t,
-            v,
-            select,
-            not_select,
-            out_path,
-            format,
-            num,
-            bins,
-            params,
-        )
 
     return select, not_select
 
@@ -434,7 +373,7 @@ def radar_sd_correlator(
 
     dv_scale = rangeratescaling
     dr_scale = rangescaling
-    meta_vars = ["r", "v", "dr_scale", "dv_scale"]
+    meta_vars = ["dr_scale", "dv_scale"]
 
     radar = radardef.radar_stations.eiscat.EiscatVHF()
     # for station in radar.rx + radar.tx:
@@ -504,7 +443,7 @@ def radar_sd_correlator(
             MPI=comm.size > 1,
             save_states=savestates,
         )
-
+        breakpoint()
         # Bi-modal distribution approach to select correlated objects
         select, not_select = population_analysis(
             radarid,
@@ -562,24 +501,26 @@ def generate_measurement_point(
     dr_scale: Optional[float] = None,
     dv_scale: Optional[float] = None,
 ) -> dict[str, Any]:
+
+    indicies = data.snr_vec > 15  # TODO fix limit
     measurement = {
-        "r": data.r_vec,  # two way
-        "v": data.v_vec,  # two way
-        "t": data.t,
-        "times": Time(data.t, format="unix", scale="utc"),
+        "r": data.r_vec[indicies],  # two way
+        "v": data.v_vec[indicies],  # two way
+        "t": data.t[indicies],
+        "times": Time(data.t[indicies], format="unix", scale="utc"),
         "epoch": Time(data.epoch_us * 1e-6, format="unix", scale="utc"),
         "tx": sorts.radar.TX(
             lat=radar.lat,
             lon=radar.lon,
             alt=radar.alt,
-            min_elevation=0,  # TODO
+            min_elevation=radar.min_elevation if radar.min_elevation else 0,
             beam=radar.beam,
             power=radar.power,
             bandwidth=1 / (exp_def.baud_length_usec * 1e-6),  # TODO WRONG
             duty_cycle=0.1,  # TODO WRONG
             pulse_length=(exp_def.t_tx_end_usec - exp_def.t_tx_start_usec) * 1e-6,
             ipp=exp_def.t_ipp_usec * 1e-6,
-            n_ipp=len(data.t),
+            n_ipp=len(data.t[indicies]),
             frequency=exp_def.radar_frequency * 1e6,
             beam_parameters=radar.beam_parameters,
         ),
@@ -593,7 +534,7 @@ def generate_measurement_point(
             frequency=exp_def.radar_frequency * 1e6,
             beam_parameters=radar.beam_parameters,
         ),
-        "measurement_num": len(data.t),
+        "measurement_num": len(data.t[indicies]),
     }
 
     if dr_scale:

@@ -56,4 +56,4 @@ def plot_analysis(
 
     for data in data_generator:
         out, exp, cfg, pro = data
-        plot_cluster(cluster, out)
+        plot_cluster(cluster=cluster, gmf_analysis=out, config=cfg)
