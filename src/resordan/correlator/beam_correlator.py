@@ -2,7 +2,6 @@
 
 import datetime as dt
 from pathlib import Path
-from typing import Optional
 
 import h5py
 import hardtarget
@@ -342,8 +341,8 @@ def population_analysis(
 
 
 def radar_sd_correlator(
-    radarid,
-    catalog,
+    radarid: str,
+    catalog: str | Path,
     events_dir: str | Path,
     output: str | Path,
     clobber: bool = False,
@@ -351,7 +350,7 @@ def radar_sd_correlator(
     savestates: bool = False,
     rangeratescaling: float = 0.2,
     rangescaling: float = 1.0,
-    targetepoch: Optional[str | dt.datetime | dt.date | npt.NDArray] = None,
+    targetepoch: str | dt.datetime | dt.date | npt.NDArray | None = None,
     comm: CommObject = CommMock(),
 ):
     """
@@ -383,36 +382,36 @@ def radar_sd_correlator(
     output = Path(output).resolve()
     events_dir = Path(events_dir).resolve()
 
-    events = [event for event in events_dir.iterdir() if event.is_dir]
-    measurements = []
-    for event in events:
-        try:
-            event_data: tuple[MFOutArgs, ExpDef, GMFCfgParams, GMFProParams] = list(
+    if comm.rank == 0:
+        events = [event for event in events_dir.iterdir() if event.is_dir]
+        measurements = []
+        for event in events:
+            event_data: tuple[MFOutArgs, ExpDef, GMFCfgParams, GMFProParams] = next(
                 hardtarget.load_analysed_data(event)
-            )[0]
-        except:
-            continue
-        event_output, exp, _, _ = event_data
-        measurement = generate_measurement_point(
-            data=event_output, exp_def=exp, radar=radar, dr_scale=dr_scale, dv_scale=dv_scale
-        )
-        measurements.append(measurement)
+            )
+            event_output, exp, _, _ = event_data
+            measurement = generate_measurement_point(
+                data=event_output, exp_def=exp, radar=radar, dr_scale=dr_scale, dv_scale=dv_scale
+            )
+            measurements.append(measurement)
 
-    print("Loading TLE population")
-    pop = sorts.population.tle_catalog(tle_pth, degrees=True)
-    if targetepoch is not None:
-        targetepoch = Time(targetepoch, format="iso", scale="utc").mjd
+        pop = sorts.population.tle_catalog(tle_pth, degrees=True)
+        if targetepoch is not None:
+            targetepoch = Time(targetepoch, format="iso", scale="utc").mjd
+    else:
+        measurements = pop = targetepoch = None
+
+    measurements = comm.bcast(measurements, root=0)
+    pop = comm.bcast(pop, root=0)
+    targetepoch = comm.bcast(targetepoch, root=0)
 
     # choosing TLEs close to the observation window
     pop.unique(target_epoch=targetepoch)
 
     # correlate requires output in ECEF
     pop.out_frame = "ITRS"
-    print(f"Population size: {len(pop)}")
-    print("Correlating measurements and population")
 
     if output.is_file() and not clobber:
-        print("Loading correlation data from cache")
         with h5py.File(output, "r") as hf:
             metric = hf["matched_object_metric"]
             indices = hf["matched_object_index"]
@@ -443,7 +442,7 @@ def radar_sd_correlator(
             MPI=comm.size > 1,
             save_states=savestates,
         )
-        breakpoint()
+
         # Bi-modal distribution approach to select correlated objects
         select, not_select = population_analysis(
             radarid,
@@ -480,26 +479,13 @@ def radar_sd_correlator(
                 save_states=savestates,
             )
 
-    if comm.rank == 0:
-        print("Individual measurement match metric:")
-        for mind, (ind, dst) in enumerate(zip(indices.T, metric.T)):
-            print(f"measurement = {mind}")
-            for res in range(len(ind)):
-                msg = (
-                    f"-- result rank = {res}",
-                    f" | object ind = {ind[res]}",
-                    f" | metric = {dst[res]}",
-                    f" | obj = {pop['oid'][ind[res]]}",
-                )
-                print(msg)
-
 
 def generate_measurement_point(
     data: MFOutArgs,
     exp_def: ExpDef,
     radar: RadarStation,
-    dr_scale: Optional[float] = None,
-    dv_scale: Optional[float] = None,
+    dr_scale: float | None = None,
+    dv_scale: float | None = None,
 ) -> dict[str, Any]:
 
     indicies = data.snr_vec > 15  # TODO fix limit

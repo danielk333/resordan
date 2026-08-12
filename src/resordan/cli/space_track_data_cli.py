@@ -68,15 +68,9 @@ def main(args: argparse.Namespace) -> None:
     if args.name is not None:
         drange = spacetrack.operators.inclusive_range(dt0, dt1)
         name_op = spacetrack.operators.like(args.name)
-        lines = fetch_object_tle(name_op, drange, user, passwd)
+        fetch_object_tle(name_op, drange, user, passwd, args.output)
     else:
-        lines = fetch_publish_tle(dt1, user, passwd)
-
-    # Write results
-    lineno = 0
-    for line in lines:
-        args.output.write(line + "\n")
-        lineno += 1
+        fetch_publish_tle(dt1, user, passwd, args.output)
 
 
 def parse_timedelta(time_str: str) -> dt.timedelta:
