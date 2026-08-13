@@ -58,6 +58,7 @@ def default_propagation_handling(obj: SpaceObject, t, t_measurement_indices, mea
     prop = sorts.propagator.Sgp4(
         settings=sorts.propagator.Sgp4Settings(
             out_frame="ITRS",
+            in_frame="TEME",
         )
     )
 
@@ -393,7 +394,8 @@ def radar_sd_correlator(
             measurement = generate_measurement_point(
                 data=event_output, exp_def=exp, radar=radar, dr_scale=dr_scale, dv_scale=dv_scale
             )
-            measurements.append(measurement)
+            if measurement:
+                measurements.append(measurement)
 
         pop = sorts.population.tle_catalog(tle_pth, degrees=True)
         if targetepoch is not None:
@@ -486,9 +488,13 @@ def generate_measurement_point(
     radar: RadarStation,
     dr_scale: float | None = None,
     dv_scale: float | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
 
     indicies = data.snr_vec > 15  # TODO fix limit
+
+    if len(indicies) == 0:
+        return None
+
     measurement = {
         "r": data.r_vec[indicies],  # two way
         "v": data.v_vec[indicies],  # two way
