@@ -55,12 +55,7 @@ def default_propagation_handling(obj: SpaceObject, t, t_measurement_indices, mea
     """
     Get states for time t
     """
-    prop = sorts.propagator.Sgp4(
-        settings=sorts.propagator.Sgp4Settings(
-            out_frame="ITRS",
-            in_frame="TEME",
-        )
-    )
+    prop = sorts.propagator.Sgp4(settings=sorts.propagator.Sgp4Settings(out_frame="ITRS"))
 
     states = prop.propagate(obj, t)
     return states
@@ -492,7 +487,7 @@ def generate_measurement_point(
 
     indicies = data.snr_vec > 15  # TODO fix limit
 
-    if len(indicies) == 0:
+    if np.sum(indicies) == 0:
         return None
 
     measurement = {
