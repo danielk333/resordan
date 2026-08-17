@@ -3,11 +3,11 @@ import itertools
 import logging
 import warnings
 from pathlib import Path
-from typing import Optional
 
 import hardtarget
 import numpy as np
 import numpy.typing as npt
+from hardtarget.constants import Impl
 from hardtarget.process.configuration import extract_config_from_dict, extract_config_section
 from hardtarget.target_estimation.gmf.types import GMFCfgParams, GMFProParams
 from hardtarget.target_estimation.types import MFOutArgs
@@ -101,7 +101,7 @@ def event_windows(r_vec: npt.NDArray, snr: npt.NDArray, cfg: DetectorConfig) -> 
 
     if detected_inds.size < cfg.min_n_samples:
         logger.warning("No detections found.")
-        return [], np.empty((0,))
+        return []
     else:
         logger.info(f"Found {detected_inds.size} timesteps with SNR > {cfg.snr_db_threshold} dB.")
 
@@ -134,7 +134,7 @@ def event_windows(r_vec: npt.NDArray, snr: npt.NDArray, cfg: DetectorConfig) -> 
     return windows
 
 
-def load_data(result: AnalysedResult, output: Optional[str | Path] = None) -> MFOutArgs:
+def load_data(result: AnalysedResult, output: str | Path | None = None) -> MFOutArgs:
     """
     Load data from a general matched filter analysis based on if the data stored in ram or on disk.
     """
@@ -174,11 +174,12 @@ def extract_clustering_configurations(config: dict | Path | str) -> tuple[Detect
 def cluster_search(
     data: DataLoader,
     config: Path | dict | tuple[DetectorConfig, GMFCfgParams],
-    start_time: Optional[np.datetime64 | int | float | str | dt.datetime] = None,
-    end_time: Optional[np.datetime64 | int | float | str | dt.datetime] = None,
+    start_time: np.datetime64 | float | str | dt.datetime | None = None,
+    end_time: np.datetime64 | float | str | dt.datetime | None = None,
     relative_time: bool = False,
     progress: bool | CommBar = False,
-    output: Optional[str | Path] = None,
+    output: str | Path | None = None,
+    implementation: Impl | None = None,
     comm: CommObject = CommMock(),
 ) -> tuple[Cluster, Path, Path]:
     """
@@ -211,6 +212,7 @@ def cluster_search(
         end_time=end_time,
         relative_time=relative_time,
         config=gmf_cfg,
+        implementation=implementation,
         output=output,
         sub_directory="gmf_analysis",
         progress=progress,
@@ -280,10 +282,13 @@ def cluster_search(
         events = comm.bcast(events, root=0)
 
     events.sort()
-
+    if events:
+        event_indicies = np.concatenate([event.event_indices for event in events])
+    else:
+        event_indicies = np.zeros((0,), dtype=np.int64)
     cluster = Cluster(
         events=events,
-        event_indicies=np.concatenate([event.event_indices for event in events]),
+        event_indicies=event_indicies,
         config=(detector_cfg, gmf_cfg),
         exp_def=data.exp_def,
         clustering_start_us=(t[0] * 1e6 + epoch_us),
