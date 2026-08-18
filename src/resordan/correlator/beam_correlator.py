@@ -371,8 +371,6 @@ def radar_sd_correlator(
     meta_vars = ["dr_scale", "dv_scale"]
 
     radar = radardef.radar_stations.eiscat.EiscatVHF()
-    # for station in radar.rx + radar.tx:
-    #    station.min_elevation = 0
 
     tle_pth = Path(catalog).resolve()
     output = Path(output).resolve()
