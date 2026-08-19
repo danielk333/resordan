@@ -1,10 +1,16 @@
+import logging
+from contextlib import contextmanager
+from typing import Any
+
 import numpy as np
+import numpy.typing as npt
+from radardef.radar_station import RadarStation
 from radardef.tools.mpi_tools import CommBar, CommMock, CommObject
 from sorts import propagator
 from sorts.population import Population
 from sorts.space_object import SpaceObject
 
-from resordan.correlator.types import Measurement, PropagationFunc
+from resordan.correlator.types import Correlation, Match, Measurement, Metric, PropagationFunc, StateValidity
 
 
 def default_propagation_handling(obj: SpaceObject, t):
@@ -17,9 +23,11 @@ def default_propagation_handling(obj: SpaceObject, t):
     return states
 
 
-def within_field_of_view(states, rx, tx):
+def within_field_of_view(
+    states: npt.NDArray, rx: RadarStation, tx: RadarStation, **kwargs: Any
+) -> npt.NDArray:
     if len(states.shape) > 2:
-        size = np.prod(states.shape[2:])
+        size = int(np.prod(states.shape[2:]))
         shape = states.shape
         states.shape = states.shape[:2] + (size,)
         ok = [
@@ -46,7 +54,9 @@ def within_field_of_view(states, rx, tx):
     return ok
 
 
-def residual_distribution_metric(r, v, r_ref, v_ref, **kwargs):
+def residual_distribution_metric(
+    t: npt.NDArray, r: npt.NDArray, v: npt.NDArray, r_ref: npt.NDArray, v_ref: npt.NDArray, **kwargs
+):
     """Using the simulated and the measured ranges and rage-rates calculate a de-correlation metric.
 
     :param numpy.ndarray t: Times in seconds corresponding to measurement and object simulated data.
@@ -83,14 +93,33 @@ def estimated_measurements(state_ecef, rx_ecef, tx_ecef):
     return r_sim, v_sim
 
 
-def correlate(
-    measurements: list[Measurement],
+class SuppressDecayedFilter(logging.Filter):
+    def filter(self, record):
+        # Block only the specific decay message
+        return "mrt is less than 1.0" not in record.getMessage()
+
+
+@contextmanager
+def suppress_sgp4_decay():
+    logger = logging.getLogger("sorts.propagator.pysgp4")
+    decay_filter = SuppressDecayedFilter()
+    logger.addFilter(decay_filter)
+    try:
+        yield
+    finally:
+        logger.removeFilter(decay_filter)
+
+
+def correlate_population(
+    measurement: Measurement,
     population: Population,
     n_closest: int = 1,
     propagation_handling: PropagationFunc = default_propagation_handling,
+    state_validity: StateValidity = within_field_of_view,
+    metric: Metric = residual_distribution_metric,
     progress: CommBar | bool = False,
     comm: CommObject = CommMock(),
-) -> None:
+) -> Correlation:
     if n_closest > len(population):
         raise ValueError(
             f"Cannot generate n_closest={n_closest} greater than population size {len(population)}"
@@ -98,66 +127,63 @@ def correlate(
 
     if progress:
         progress_bar = CommBar(
-            desc="Correlating",
+            desc="Space objects to measurement matching",
             tot=len(population),
             parent_progress=progress if isinstance(progress, CommBar) else None,
         )
     else:
         progress_bar = None
 
-    # Go through each object in population:
-    for space_object in population:
-        # Alternative for efficency;
-        #   Get space objest state for all ts from measurements and then index from it,
-        best_correlations = []
-        for measurement in measurements:
+    top_matches: list[Match] = []
+    with suppress_sgp4_decay():  # Block annoying decay messages
+        for space_object in population:
             space_object_state = propagation_handling(
                 space_object, measurement.t + measurement.epoch.timestamp()
             )
             # TODO: How to handle if different tx and rx (whole system)
             rx_ecef = tx_ecef = measurement.radar_system.ecef
-            visual_indices = within_field_of_view(
+            valid_indices = state_validity(
                 space_object_state, measurement.radar_system, measurement.radar_system
             )
 
-            if len(visual_indices.shape) > 1:
-                visual_indices = np.sum(visual_indices, axis=tuple(range(1, len(visual_indices.shape)))) > 0
+            if len(valid_indices.shape) > 1:
+                valid_indices = np.sum(valid_indices, axis=tuple(range(1, len(valid_indices.shape)))) > 0
 
-            r_est, v_est = estimated_measurements(
-                space_object_state[:, visual_indices, ...], rx_ecef, tx_ecef
-            )
-            if visual_indices.size > 0:
-                match = residual_distribution_metric(
-                    measurement.range[visual_indices],
-                    measurement.velocity[visual_indices],
-                    r_est[visual_indices],
-                    v_est[visual_indices],
+            r_ref, v_ref = estimated_measurements(space_object_state[:, valid_indices, ...], rx_ecef, tx_ecef)
+            if valid_indices.size > 0:
+                match_value = metric(
+                    t=measurement.t[valid_indices],
+                    r=measurement.range[valid_indices],
+                    v=measurement.velocity[valid_indices],
+                    r_ref=r_ref[valid_indices],
+                    v_ref=v_ref[valid_indices],
                 )
 
-            else:
-                match = 0
-
-            best_correlations.append(
-                (
-                    measurement,
-                    {
-                        "object_id": space_object.object_id,
-                        "match": match,
-                        "visual_indicies": visual_indices,
-                        "states": space_object_state,
-                        "r_ref": r_est,
-                        "v_ref": v_est,
-                    },
+                match = Match(
+                    object_id=space_object.object_id,
+                    match=match_value,
+                    date=measurement.epoch,
+                    valid_indices=valid_indices,
+                    r_est=r_ref,
+                    v_est=v_ref,
+                    states=space_object_state,
+                    r_meas=measurement.range,
+                    v_meas=measurement.velocity,
                 )
-            )
+
+                top_matches.append(match)
 
             # Sort list and only keep n_closest correlations
-            best_correlations.sort(key=lambda x: x[1]["match"], reverse=True)
-            if len(best_correlations) > n_closest:
-                best_correlations.pop()
+            top_matches.sort(key=lambda x: x.match, reverse=True)
+            if len(top_matches) > n_closest:
+                top_matches.pop()
 
-        if progress_bar:
-            progress_bar.update(1)
+            if progress_bar:
+                progress_bar.update(1)
 
     if progress_bar:
         progress_bar.close()
+
+    return Correlation(
+        measurement=measurement, tle_path="TODO", correlations=top_matches, n_closest=n_closest
+    )
