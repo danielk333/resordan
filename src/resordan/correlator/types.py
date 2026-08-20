@@ -1,7 +1,6 @@
 import datetime as dt
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple, Protocol, TypeAlias
+from typing import Any, NamedTuple, Protocol
 
 import numpy.typing as npt
 from radardef.radar_station import RadarStation
@@ -21,7 +20,7 @@ class Measurement(NamedTuple):
 
 class Match(NamedTuple):
     object_id: int
-    match: float
+    match: npt.NDArray
     date: dt.datetime
     valid_indices: npt.NDArray
     r_est: npt.NDArray
@@ -39,10 +38,8 @@ class Correlation(NamedTuple):
 
 
 class StateValidity(Protocol):
-    def __call__(
-        self, states: npt.NDArray, rx: RadarStation, tx: RadarStation, **kwargs: Any
-    ) -> npt.NDArray:
-        """ Returns each indicies that has han valid state"""
+    def __call__(self, states: npt.NDArray, rx: RadarStation, tx: RadarStation, **kwargs: Any) -> npt.NDArray:
+        """Returns each indicies that has han valid state"""
         ...
 
 
@@ -51,4 +48,6 @@ class Propagation(Protocol):
 
 
 class Metric(Protocol):
-    def __call__(self, t:npt.NDArray, r: npt.NDArray, v: npt.NDArray, r_ref: npt.NDArray, v_ref: npt.NDArray, **kwargs)->
+    def __call__(
+        self, t: npt.NDArray, r: npt.NDArray, v: npt.NDArray, r_ref: npt.NDArray, v_ref: npt.NDArray, **kwargs
+    ) -> npt.NDArray: ...

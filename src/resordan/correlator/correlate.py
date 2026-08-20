@@ -5,12 +5,12 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 from radardef.radar_station import RadarStation
-from radardef.tools.mpi_tools import CommBar, CommMock, CommObject
+from radardef.tools.mpi_tools import CommBar
 from sorts import propagator
 from sorts.population import Population
 from sorts.space_object import SpaceObject
 
-from resordan.correlator.types import Correlation, Match, Measurement, Metric, PropagationFunc, StateValidity
+from resordan.correlator.types import Correlation, Match, Measurement, Metric, Propagation, StateValidity
 
 
 def default_propagation_handling(obj: SpaceObject, t):
@@ -99,26 +99,50 @@ class SuppressDecayedFilter(logging.Filter):
         return "mrt is less than 1.0" not in record.getMessage()
 
 
+class SupressMeanEccentricityFilter(logging.Filter):
+    def filter(self, record):
+        # Block only the specific decay message
+        return "mean eccentricity is outside the range" not in record.getMessage()
+
+
+class SupressPerturbedEccentricityFilter(logging.Filter):
+    def filter(self, record):
+        # Block only the specific decay message
+        return "perturbed eccentricity is outside the range" not in record.getMessage()
+
+
+class SupressSemilatusFilter(logging.Filter):
+    def filter(self, record):
+        # Block only the specific decay message
+        return "semilatus rectum is less than" not in record.getMessage()
+
+
 @contextmanager
 def suppress_sgp4_decay():
     logger = logging.getLogger("sorts.propagator.pysgp4")
-    decay_filter = SuppressDecayedFilter()
-    logger.addFilter(decay_filter)
+    filters = [
+        SuppressDecayedFilter(),
+        SupressMeanEccentricityFilter(),
+        SupressPerturbedEccentricityFilter(),
+        SupressSemilatusFilter(),
+    ]
+    for filter in filters:
+        logger.addFilter(filter)
     try:
         yield
     finally:
-        logger.removeFilter(decay_filter)
+        for filter in filters:
+            logger.removeFilter(filter)
 
 
 def correlate_population(
     measurement: Measurement,
     population: Population,
     n_closest: int = 1,
-    propagation_handling: PropagationFunc = default_propagation_handling,
+    propagation_handling: Propagation = default_propagation_handling,
     state_validity: StateValidity = within_field_of_view,
     metric: Metric = residual_distribution_metric,
     progress: CommBar | bool = False,
-    comm: CommObject = CommMock(),
 ) -> Correlation:
     if n_closest > len(population):
         raise ValueError(
@@ -149,14 +173,16 @@ def correlate_population(
             if len(valid_indices.shape) > 1:
                 valid_indices = np.sum(valid_indices, axis=tuple(range(1, len(valid_indices.shape)))) > 0
 
-            r_ref, v_ref = estimated_measurements(space_object_state[:, valid_indices, ...], rx_ecef, tx_ecef)
-            if valid_indices.size > 0:
+            if np.sum(valid_indices) > 0:
+                r_ref, v_ref = estimated_measurements(
+                    space_object_state[:, valid_indices, ...], rx_ecef, tx_ecef
+                )
                 match_value = metric(
                     t=measurement.t[valid_indices],
                     r=measurement.range[valid_indices],
                     v=measurement.velocity[valid_indices],
-                    r_ref=r_ref[valid_indices],
-                    v_ref=v_ref[valid_indices],
+                    r_ref=r_ref,
+                    v_ref=v_ref,
                 )
 
                 match = Match(
@@ -167,8 +193,8 @@ def correlate_population(
                     r_est=r_ref,
                     v_est=v_ref,
                     states=space_object_state,
-                    r_meas=measurement.range,
-                    v_meas=measurement.velocity,
+                    r_meas=measurement.range[valid_indices],
+                    v_meas=measurement.velocity[valid_indices],
                 )
 
                 top_matches.append(match)
